@@ -15,6 +15,16 @@ let dockWin = null;
 let settingsWin = null;
 let quitting = false;
 
+// «Siempre activo» (instalar/instalar.ps1): la tarea programada «Faro» abre faro-siempre.js al iniciar sesión,
+// y este vuelve a abrir Faro si se cierra sin querer. Si lo cierras tú (Salir), queda la marca «detenido»
+// y no lo reabre hasta que vuelvas a abrir Faro o inicies sesión de nuevo.
+const MANAGED = fs.existsSync(path.join(path.dirname(process.execPath), 'faro-siempre.js'));
+const stopFlag = () => path.join(app.getPath('userData'), 'detenido');
+function quitByUser() {
+  try { fs.writeFileSync(stopFlag(), new Date().toISOString()); } catch {}
+  app.quit();
+}
+
 // ───────────────────────── Configuración ─────────────────────────
 const DEFAULTS = {
   widgets: ['start', 'launcher', 'search', 'apps', 'sep', 'clock', 'trash'],
@@ -507,6 +517,11 @@ function createDock() {
   dockWin.setIgnoreMouseEvents(true, { forward: true });
   dockWin.loadFile(path.join(__dirname, 'src', 'index.html'));
   dockWin.once('ready-to-show', () => dockWin.showInactive());
+  // si el proceso del dock se cae, se recarga solo (Faro sigue abierto)
+  dockWin.webContents.on('render-process-gone', (_e, d) => {
+    console.warn('dock caído:', d.reason);
+    if (!quitting && d.reason !== 'clean-exit') setTimeout(() => { if (dockWin && !dockWin.isDestroyed()) dockWin.reload(); }, 1000);
+  });
   dockWin.webContents.on('console-message', (e) => {
     const { level, message, lineNumber, sourceId } = e;
     if (level !== 'info' && level !== 0 && level !== 1) console.log(`[dock:${level}] ${message} (${path.basename(String(sourceId || ''))}:${lineNumber})`);
@@ -557,7 +572,8 @@ function broadcastConfig() {
 }
 
 function setAutostart() {
-  const opts = { openAtLogin: !!config.autostart };
+  // con «siempre activo» arranca la tarea programada (que mira config.autostart): sin entrada en Run, o se abriría dos veces
+  const opts = { openAtLogin: !MANAGED && !!config.autostart };
   if (!app.isPackaged) Object.assign(opts, { path: process.execPath, args: [app.getAppPath()] });
   try { app.setLoginItemSettings(opts); } catch {}
 }
@@ -691,7 +707,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('app:settings', (_e, section) => openSettings(section));
-  ipcMain.handle('app:quit', () => app.quit());
+  ipcMain.handle('app:quit', () => quitByUser());
   ipcMain.handle('app:reload', () => { appCache = null; iconCache.clear(); dockWin && dockWin.reload(); });
   ipcMain.handle('app:trash', () => shell.openExternal('shell:RecycleBinFolder').catch(() => spawn('explorer.exe', ['shell:RecycleBinFolder'])));
   ipcMain.handle('app:open', (_e, target) => {
@@ -702,13 +718,20 @@ function registerIpc() {
 }
 
 // ───────────────────────── Arranque ─────────────────────────
-if (!app.requestSingleInstanceLock()) {
+// «Faro.exe --quit» cierra el Faro abierto como si pulsaras Salir (lo usa instalar.ps1 para actualizar)
+if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) {
   app.quit();
 } else {
-  app.on('second-instance', () => openSettings());
+  app.on('second-instance', (_e, argv) => {
+    if (argv.includes('--quit')) return quitByUser();
+    if (argv.includes('--background')) return;   // lo lanzó el vigilante y ya estaba abierto: nada que enseñar
+    openSettings();
+  });
   app.whenReady().then(async () => {
     loadConfig();
     saveConfig();
+    try { fs.rmSync(stopFlag(), { force: true }); } catch {}
+    if (MANAGED) setAutostart();
     registerIpc();
     startHelper();
     startGuardian();
