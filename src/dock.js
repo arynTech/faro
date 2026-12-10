@@ -221,7 +221,9 @@
     const extra = isBar() ? 0 : sz() * 0.8;
     const inBand = e.clientX >= dr.left - 6 && e.clientX <= dr.right + 6 &&
       (isTop() ? e.clientY >= dr.top && e.clientY <= dr.bottom + extra : e.clientY >= dr.top - extra && e.clientY <= dr.bottom);
-    if (canMagnify() && inBand && !hidden() && !Pop.id) magnify(e.clientX);
+    // con el selector de ventanas abierto la lupa se queda quieta: así el icono no se mueve bajo el ratón
+    if (Pop.id === '__winpick') { /* congelada */ }
+    else if (canMagnify() && inBand && !hidden() && !Pop.id) magnify(e.clientX);
     else unmagnify();
 
     Dock.label(inDock && !Pop.id ? el.closest('.item') : null);

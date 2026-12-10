@@ -368,3 +368,34 @@ body[data-layout="bar"][data-theme="white"] .dock > .glass { background: rgba(23
 body[data-layout="bar"] .item { transition: transform .14s ease-out; }
 body[data-layout="bar"] .item:hover { transform: scale(1.07); }
 body[data-layout="bar"] .item:active { transform: scale(.96); }
+
+/* ───────────── Selector de ventanas: baraja que se abre ───────────── */
+.popover.bare { box-shadow: none; border-radius: 0; }
+.popover.bare > .glass { display: none; }
+.popover.bare > .pop-body { padding: 0; overflow: visible; user-select: none; -webkit-user-select: none; }
+.wd-deck { position: relative; }
+.wd-card {
+  position: absolute; bottom: 30px; border-radius: 12px; overflow: hidden; cursor: default;
+  background: rgba(28, 28, 34, .92);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .38), 0 0 0 1px rgba(255, 255, 255, .14);
+  transform-origin: bottom center;
+  transition: left .26s cubic-bezier(.2, .9, .3, 1.1), transform .2s cubic-bezier(.2, .9, .3, 1.25), box-shadow .15s;
+}
+.wd-card.hi { box-shadow: 0 16px 40px rgba(0, 0, 0, .45), 0 0 0 2px var(--accent); }
+.wd-shot { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.wd-shot > img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+.wd-ph img { width: 48px; height: 48px; object-fit: contain; opacity: .9; }
+.wd-x {
+  position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 11px;
+  display: flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1;
+  background: rgba(0, 0, 0, .55); color: #fff; opacity: 0; transition: opacity .12s, background .12s;
+}
+.wd-card.hi .wd-x { opacity: 1; }
+.wd-x:hover { background: #e5484d; }
+.wd-cap {
+  position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); max-width: 90%;
+  padding: 3px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; color: #fff;
+  background: rgba(20, 20, 24, .78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  opacity: 0; transition: opacity .12s; pointer-events: none;
+}
+.wd-cap.show { opacity: 1; }

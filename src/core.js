@@ -213,6 +213,7 @@ const Pop = {
     const el = $('#popover');
     el.innerHTML = '';
     el.style.width = (w.width || 340) + 'px';
+    el.classList.toggle('bare', !!w.bare);   // sin fondo ni marco (p. ej. el selector de ventanas)
     const body = h('div', { class: 'pop-body' });
     el.append(body);
     Glass.attach(el);
@@ -232,8 +233,9 @@ const Pop = {
     let left = r.left + r.width / 2 - w / 2;
     left = Math.max(12, Math.min(window.innerWidth - w - 12, left));
     el.style.left = left + 'px';
-    if (document.body.dataset.pos === 'top') { el.style.top = (d.bottom + 12) + 'px'; el.style.bottom = 'auto'; }
-    else { el.style.bottom = (window.innerHeight - d.top + 12) + 'px'; el.style.top = 'auto'; }
+    // por encima del icono aunque esté agrandado por la lupa
+    if (document.body.dataset.pos === 'top') { el.style.top = (Math.max(d.bottom, r.bottom) + 12) + 'px'; el.style.bottom = 'auto'; }
+    else { el.style.bottom = (window.innerHeight - Math.min(d.top, r.top) + 12) + 'px'; el.style.top = 'auto'; }
     Glass.update();
   },
   close() {

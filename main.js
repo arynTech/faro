@@ -202,19 +202,25 @@ async function openWindows() {
   const r = await callHelper('windows', '', 5000);
   if (r.ok && Array.isArray(r.list)) {
     const seen = new Map();
+    let byId = null;
     for (const w of r.list) {
       if (!w || w.pid === process.pid || HIDDEN_PROCS.has(String(w.name).toLowerCase())) continue;
       if (isOwnPid(w.pid)) continue;
-      const key = (w.aumid || w.path || w.name).toLowerCase();
+      const exe = w.path ? path.basename(w.path).toLowerCase() : (w.name + '.exe').toLowerCase();
+      let a = null;
+      if (w.aumid) { byId = byId || startAppsById(); a = byId.get(w.aumid.toLowerCase()) || null; }
+      // Ventana con AUMID propio del mismo programa (perfiles de Chrome/Edge): se agrupa con su .exe.
+      // Las apps instaladas desde el navegador (otro acceso directo, otro .exe) siguen aparte.
+      const merge = !!(w.wid && w.path && (!a || !a.exe || a.exe === exe));
+      const key = (merge ? w.path : (w.aumid || w.path || w.name)).toLowerCase();
+      const one = { pid: w.pid, hwnd: Number(w.hwnd) || 0, title: w.title };
       // la primera que llega es la más reciente (orden de Alt+Tab): es la que se trae al frente
-      if (!seen.has(key)) seen.set(key, { pid: w.pid, hwnd: Number(w.hwnd) || 0, name: w.name, title: w.title, path: w.path, aumid: w.aumid || null, exe: w.path ? path.basename(w.path).toLowerCase() : (w.name + '.exe').toLowerCase() });
-    }
-    let byId = null;
-    for (const w of seen.values()) {
-      if (!w.aumid) continue;
-      byId = byId || startAppsById();
-      const a = byId.get(w.aumid.toLowerCase());
-      if (a) w.app = a;
+      if (!seen.has(key)) {
+        const e = { ...one, name: w.name, path: w.path, aumid: merge ? null : w.aumid || null, exe, wins: [] };
+        if (a && !merge) e.app = a;
+        seen.set(key, e);
+      }
+      seen.get(key).wins.push(one);   // todas las ventanas de la app (para elegir una desde el dock)
     }
     winCache = { at: Date.now(), list: [...seen.values()] };
   }
@@ -324,6 +330,48 @@ async function pollFullscreen() {
     if (dockWin && !dockWin.isDestroyed()) dockWin.webContents.send('dock:fullscreen', full);
   }
   setTimeout(pollFullscreen, 1500);
+}
+
+// ───────────────────────── Miniaturas de ventanas (selector de ventanas del dock) ─────────────────────────
+// Las ventanas tapadas por otras no se pintan (Chrome las deja en negro), así que se guarda la última
+// imagen de cada ventana mientras está en primer plano, y el selector enseña esa.
+const thumbCache = new Map();          // hwnd → { url, at }
+let fgSnap = { hwnd: 0, at: 0 };
+async function snapForeground() {
+  if (quitting) return;
+  if (!lastFull) {
+    // la misma ventana se vuelve a capturar como mucho cada 6 s
+    const skip = Date.now() - fgSnap.at < 6000 ? fgSnap.hwnd : 0;
+    const r = await callHelper('thumb-fg', String(skip), 3000);
+    const hw = Number(r && r.hwnd) || 0;
+    if (r && r.ok && hw && r.url) {
+      thumbCache.set(String(hw), { url: r.url, at: Date.now() });
+      fgSnap = { hwnd: hw, at: Date.now() };
+    }
+    if (thumbCache.size > 40) {
+      const alive = new Set(winCache.list.flatMap((w) => (w.wins || []).map((x) => String(x.hwnd))));
+      for (const k of thumbCache.keys()) if (!alive.has(k)) thumbCache.delete(k);
+    }
+  }
+  setTimeout(snapForeground, 2000);
+}
+// Para cada ventana: la imagen guardada; si no hay ninguna, se captura ahora (la de primer plano siempre fresca)
+async function windowThumbs(hwnds) {
+  const list = (Array.isArray(hwnds) ? hwnds : []).map((n) => Number(n) || 0).filter(Boolean).slice(0, 12);
+  const out = {};
+  const missing = [];
+  for (const hw of list) {
+    const c = thumbCache.get(String(hw));
+    if (c && hw !== fgSnap.hwnd) out[hw] = c.url; else missing.push(hw);
+  }
+  if (missing.length) {
+    const r = await callHelper('thumbs', missing.join(','), 5000);
+    for (const [k, url] of Object.entries((r.ok && r.map) || {})) {
+      out[k] = url;
+      if (!thumbCache.has(k)) thumbCache.set(k, { url, at: Date.now() });
+    }
+  }
+  return out;
 }
 
 // ───────────────────────── Fondo de pantalla (para el efecto cristal) ─────────────────────────
@@ -596,7 +644,9 @@ function registerIpc() {
     if (Number(hwnd)) return (await callHelper('close-hwnd', String(Number(hwnd)))).ok;
     return (await callHelper('close-pid', pid)).ok;
   });
-  ipcMain.handle('apps:focusPid', async (_e, pid) => (await callHelper('focus-pid', pid)).ok);
+  // Miniaturas de ventanas concretas (hwnd → data: URL), como las vistas previas de la barra de Windows.
+  ipcMain.handle('apps:thumbs', (_e, hwnds) => windowThumbs(hwnds));
+  ipcMain.handle('apps:focusPid',async (_e, pid) => (await callHelper('focus-pid', pid)).ok);
   ipcMain.handle('apps:closePid', async (_e, pid) => { winCache.at = 0; return (await callHelper('close-pid', pid)).ok; });
   ipcMain.handle('apps:launch', async (_e, p) => {
     if (isAumid(p)) { spawn('explorer.exe', [p], { detached: true, stdio: 'ignore' }).unref(); return true; }
@@ -667,6 +717,7 @@ if (!app.requestSingleInstanceLock()) {
     watchEdge();
     if (config.hideTaskbar || config.taskbarOriginalState != null) setTimeout(applyTaskbar, 1500);
     setTimeout(pollFullscreen, 3000);
+    setTimeout(snapForeground, 4000);
     screen.on('display-metrics-changed', positionDock);
     screen.on('display-added', positionDock);
     screen.on('display-removed', positionDock);

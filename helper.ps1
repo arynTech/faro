@@ -135,9 +135,85 @@ public static class FaroNative {
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+// Miniatura de UNA ventana (para el selector de ventanas del dock). Mucho más rápido que capturar
+// todas las ventanas: solo se pinta la que se pide. Las minimizadas no tienen imagen (null).
+public static class FaroThumbs {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int l, t, r, b; }
+  [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  public static long Fg() { return GetForegroundWindow().ToInt64(); }
+  // ¿La zona de contenido (bajo la barra de pestañas/título) es de un solo color? → no se pintó
+  static bool Blank(Bitmap b) {
+    int y0 = (int)(b.Height * 0.18), mn = 255, mx = 0;
+    for (int gy = 0; gy < 12; gy++)
+      for (int gx = 0; gx < 16; gx++) {
+        int x = (int)((gx + 0.5) * b.Width / 16), y = y0 + (int)((gy + 0.5) * (b.Height - y0) / 12);
+        var c = b.GetPixel(Math.Min(x, b.Width - 1), Math.Min(y, b.Height - 1));
+        int l = (c.R * 3 + c.G * 6 + c.B) / 10;
+        if (l < mn) mn = l; if (l > mx) mx = l;
+      }
+    return mx - mn < 8;
+  }
+  static ImageCodecInfo jpeg;
+  // fromScreen: copiar lo que se ve en pantalla (la ventana está delante): fiable con Chrome y apps con GPU.
+  // Si no, PrintWindow (sirve para ventanas tapadas, aunque Chrome las deja sin pintar).
+  public static string Get(long hwnd, int maxW, int maxH) { return Get(hwnd, maxW, maxH, false); }
+  public static string Get(long hwnd, int maxW, int maxH, bool fromScreen) {
+    var h = new IntPtr(hwnd);
+    if (!IsWindow(h) || IsIconic(h)) return null;
+    // medidas reales en píxeles (solo en este hilo y mientras dura la captura)
+    IntPtr prev = IntPtr.Zero;
+    try { prev = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch { }
+    try {
+      RECT wr; if (!GetWindowRect(h, out wr)) return null;
+      int w = wr.r - wr.l, hh = wr.b - wr.t;
+      if (w < 16 || hh < 16) return null;
+      // sin el borde invisible (sombra) que Windows añade alrededor de la ventana
+      var crop = new Rectangle(0, 0, w, hh);
+      RECT fr;
+      if (DwmGetWindowAttribute(h, 9, out fr, Marshal.SizeOf(typeof(RECT))) == 0)
+        crop = Rectangle.Intersect(crop, new Rectangle(fr.l - wr.l, fr.t - wr.t, fr.r - fr.l, fr.b - fr.t));
+      if (crop.Width < 16 || crop.Height < 16) return null;
+      using (var full = new Bitmap(w, hh, PixelFormat.Format32bppArgb)) {
+        using (var g = Graphics.FromImage(full)) {
+          if (fromScreen) {
+            g.CopyFromScreen(wr.l + crop.X, wr.t + crop.Y, crop.X, crop.Y, crop.Size, CopyPixelOperation.SourceCopy);
+          } else {
+            IntPtr dc = g.GetHdc();
+            bool ok;
+            try { ok = PrintWindow(h, dc, 2); } finally { g.ReleaseHdc(dc); }   // 2 = PW_RENDERFULLCONTENT
+            if (!ok) return null;
+          }
+        }
+        double k = Math.Min(1.0, Math.Min((double)maxW / crop.Width, (double)maxH / crop.Height));
+        int tw = Math.Max(1, (int)(crop.Width * k)), th = Math.Max(1, (int)(crop.Height * k));
+        using (var small = new Bitmap(tw, th, PixelFormat.Format24bppRgb))
+        using (var g2 = Graphics.FromImage(small))
+        using (var ms = new MemoryStream()) {
+          g2.InterpolationMode = InterpolationMode.HighQualityBicubic;
+          g2.PixelOffsetMode = PixelOffsetMode.HighQuality;
+          g2.DrawImage(full, new Rectangle(0, 0, tw, th), crop, GraphicsUnit.Pixel);
+          if (Blank(small)) return null;   // contenido sin pintar (Chrome tapado): mejor el icono que un rectángulo negro
+          if (jpeg == null) foreach (var c in ImageCodecInfo.GetImageEncoders()) if (c.MimeType == "image/jpeg") jpeg = c;
+          var ep = new EncoderParameters(1);
+          ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 82L);
+          small.Save(ms, jpeg, ep);
+          return "data:image/jpeg;base64," + Convert.ToBase64String(ms.ToArray());
+        }
+      }
+    } catch { return null; }
+    finally { if (prev != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(prev); } catch { } } }
+  }
+}
 public static class FaroIcons {
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   public struct SHFILEINFO {
@@ -1240,6 +1316,9 @@ while ($true) {
       'focus-pid'    { $h = Get-MainWindow ([int]$m.arg); $res.ok = ($h -ne [IntPtr]::Zero -and [FaroNative]::Focus($h)) }
       'close-pid'    { $h = Get-MainWindow ([int]$m.arg); if ($h -ne [IntPtr]::Zero) { [void][FaroNative]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } else { $res.ok = $false } }
       'icon'         { $res.url = [FaroIcons]::Get([string]$m.arg); $res.ok = [bool]$res.url }
+      # ventana en primer plano: su hwnd y, si no es la de arg (ya capturada hace poco), su miniatura
+      'thumb-fg'     { $fg = [FaroThumbs]::Fg(); $res.hwnd = $fg; if ($fg -ne 0 -and "$fg" -ne "$($m.arg)") { $u = [FaroThumbs]::Get($fg, 480, 300, $true); if ($u) { $res.url = $u } } }
+      'thumbs'       { $res.map = @{}; foreach ($hw in ([string]$m.arg).Split(',')) { $n = 0L; if ([long]::TryParse($hw, [ref]$n) -and $n -ne 0) { $u = [FaroThumbs]::Get($n, 480, 300); if ($u) { $res.map["$n"] = $u } } } }
       'fullscreen'   { $res.full = [FaroNative]::ForegroundFullscreen([int]$m.arg) }
       'windows'      { $res.list = @(Get-WindowList) }
       'startapps'    { $res.list = @(foreach ($a in [FaroSys]::StartApps()) { @{ name = $a[0]; appId = $a[1] } }) }

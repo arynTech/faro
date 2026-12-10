@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('faro', {
   focusPid: inv('apps:focusPid'),
   focusWin: inv('apps:focusWin'),      // (hwnd, pid) trae al frente esa ventana
   closeWin: inv('apps:closeWin'),      // (hwnd, pid) cierra solo esa ventana
+  thumbs: inv('apps:thumbs'),          // ([hwnd]) → { hwnd: dataURL } miniaturas de esas ventanas
   ident: inv('apps:ident'),            // (ruta) → { aumid, exe } de una app anclada
   closePid: inv('apps:closePid'),
   reveal: inv('apps:reveal'),
