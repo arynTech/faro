@@ -1,0 +1,30 @@
+{
+  "name": "faro-dock",
+  "version": "1.0.0",
+  "description": "Faro: dock inteligente con widgets en directo para Windows 11",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "build": {
+    "appId": "xyz.faro.dock",
+    "productName": "Faro",
+    "asarUnpack": [
+      "helper.ps1",
+      "guard.ps1",
+      "guard.js"
+    ],
+    "win": {
+      "target": "portable"
+    }
+  },
+  "dependencies": {
+    "node-ical": "^0.27.7"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}

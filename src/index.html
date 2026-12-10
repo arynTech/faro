@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Faro</title>
+  <link rel="stylesheet" href="dock.css">
+  <link rel="stylesheet" href="widgets/search.css">
+  <link rel="stylesheet" href="widgets/control.css">
+  <link rel="stylesheet" href="widgets/info.css">
+  <link rel="stylesheet" href="widgets/ai.css">
+</head>
+<body data-theme="liquid" data-pos="bottom">
+  <!-- Filtro de refracción para el efecto "liquid glass" -->
+  <svg width="0" height="0" style="position:absolute">
+    <filter id="liquid" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.006 0.012" numOctaves="2" seed="7" result="noise"/>
+      <feGaussianBlur in="noise" stdDeviation="2" result="soft"/>
+      <feDisplacementMap in="SourceGraphic" in2="soft" scale="38" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
+
+  <div id="popover" class="popover"></div>
+  <div id="dock-wrap">
+    <div id="dock" class="dock"></div>
+  </div>
+  <div id="label" class="dock-label"></div>
+  <div id="toast" class="toast"></div>
+
+  <script src="catalog.js"></script>
+  <script src="core.js"></script>
+  <script src="widgets/basic.js"></script>
+  <script src="widgets/apps.js"></script>
+  <script src="widgets/system.js"></script>
+  <script src="widgets/calendar.js"></script>
+  <script src="widgets/media.js"></script>
+  <script src="widgets/focus.js"></script>
+  <script src="widgets/notes.js"></script>
+  <script src="widgets/weather.js"></script>
+  <script src="widgets/crypto.js"></script>
+  <script src="widgets/search.js"></script>
+  <script src="widgets/control.js"></script>
+  <script src="widgets/sysx.js"></script>
+  <script src="widgets/clocks.js"></script>
+  <script src="widgets/infox.js"></script>
+  <script src="widgets/ai.js"></script>
+  <script src="dock.js"></script>
+</body>
+</html>
