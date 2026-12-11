@@ -1,5 +1,5 @@
 // Faro — proceso principal de Electron
-const { app, BrowserWindow, ipcMain, screen, shell, Menu, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell, Menu, dialog, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -481,6 +481,23 @@ function screenInfo() {
   const b = dockBounds();
   return { sw: d.bounds.width, sh: d.bounds.height, wx: b.x - d.bounds.x, wy: b.y - d.bounds.y };
 }
+// El dock tiene que estar siempre: si su ventana se cerró o su proceso murió (p. ej. al suspender el
+// portátil), se vuelve a crear. Se mira cada 5 s y al despertar / desbloquear.
+function ensureDock(why) {
+  if (quitting || !app.isReady()) return;
+  if (dockWin && !dockWin.isDestroyed()) {
+    const wc = dockWin.webContents;
+    if (!wc.isCrashed() && wc.getOSProcessId()) {
+      if (!dockWin.isVisible()) dockWin.showInactive();
+      return;
+    }
+    console.warn('dock: se vuelve a crear (' + why + ')');
+    dockWin.destroy();
+  } else console.warn('dock: se vuelve a crear (' + why + ')');
+  dockWin = null;
+  createDock();
+}
+
 function positionDock() {
   if (!dockWin || dockWin.isDestroyed()) return;
   dockWin.setBounds(dockBounds());
@@ -520,7 +537,7 @@ function createDock() {
   // si el proceso del dock se cae, se recarga solo (Faro sigue abierto)
   dockWin.webContents.on('render-process-gone', (_e, d) => {
     console.warn('dock caído:', d.reason);
-    if (!quitting && d.reason !== 'clean-exit') setTimeout(() => { if (dockWin && !dockWin.isDestroyed()) dockWin.reload(); }, 1000);
+    setTimeout(() => ensureDock('proceso caído'), 1000);
   });
   dockWin.webContents.on('console-message', (e) => {
     const { level, message, lineNumber, sourceId } = e;
@@ -548,7 +565,8 @@ function createDock() {
     }, Number(process.env.FARO_SHOT_DELAY || 7000));
   }
   dockWin.on('blur', () => dockWin.webContents.send('dock:blur'));
-  dockWin.on('closed', () => { dockWin = null; });
+  const thisWin = dockWin;
+  dockWin.on('closed', () => { if (dockWin === thisWin) dockWin = null; });
 }
 
 function openSettings(section) {
@@ -741,6 +759,10 @@ if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) {
     if (config.hideTaskbar || config.taskbarOriginalState != null) setTimeout(applyTaskbar, 1500);
     setTimeout(pollFullscreen, 3000);
     setTimeout(snapForeground, 4000);
+    setInterval(() => ensureDock('vigilancia'), 5000);
+    const wake = (why) => setTimeout(() => { ensureDock(why); positionDock(); }, 2000);
+    powerMonitor.on('resume', () => wake('al despertar'));
+    powerMonitor.on('unlock-screen', () => wake('al desbloquear'));
     screen.on('display-metrics-changed', positionDock);
     screen.on('display-added', positionDock);
     screen.on('display-removed', positionDock);
